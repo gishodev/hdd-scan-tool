@@ -46,6 +46,7 @@ struct ScanStats {
     ULONGLONG elapsedMs;
     ULONGLONG currentLBA;
     DWORD blockSizeBytes;
+    DWORD skipFactor;
     
     // Thread flags
     bool isRunning;
@@ -73,6 +74,7 @@ enum Language {
 enum StringID {
     IDS_TARGET_DRIVE,
     IDS_BLOCK_SIZE,
+    IDS_SKIP_SECTOR,
     IDS_DIAGNOSTICS_TITLE,
     IDS_SURFACE_GRID_TITLE,
     IDS_SPEED_BENCHMARK_TITLE,
@@ -145,11 +147,13 @@ extern Language g_CurrentLanguage;
 std::wstring Utf8ToWstring(const char* utf8Str);
 std::wstring GetStr(StringID id);
 std::wstring GetBlockSizeStr(int index);
+std::wstring GetSkipSpeedStr(int index);
+DWORD GetSkipFactorFromIndex(int index);
 
 // Function Declarations
 std::vector<DriveInfo> EnumerateDrives();
 DWORD WINAPI ScanThreadProc(LPVOID lpParam);
-void StartScan(int driveIndex, DWORD blockSizeBytes);
+void StartScan(int driveIndex, DWORD blockSizeBytes, DWORD skipFactor = 1);
 void StopScan();
 void PauseScan();
 void ResumeScan();

@@ -23,6 +23,7 @@ const char* g_Translations[IDS_MAX][3] = {
     // English, Japanese, Chinese Simplified
     { "TARGET DRIVE:", "対象ドライブ:", "目标驱动器:" },
     { "BLOCK SIZE:", "ブロックサイズ:", "块大小:" },
+    { "SKIP SPEED:", "スキップ速度:", "跳过速度:" },
     { "DIAGNOSTICS & STATS", "診断と統計情報", "诊断与统计" },
     { "SURFACE GRID MAP", "サーフェスグリッドマップ", "表面网格图" },
     { "SPEED BENCHMARK (MB/s)", "速度ベンチマーク (MB/s)", "速度基准 (MB/s)" },
@@ -77,12 +78,12 @@ const char* g_Translations[IDS_MAX][3] = {
     { "Failed: Open error %u", "失敗: オープンエラー %u", "失败: 打开错误 %u" },
     { "Failed: Disk capacity error", "失敗: ディスク容量エラー", "失败: 磁盘容量错误" },
     { "Scan abort requested by user.", "ユーザーによってスキャンが中止されました。", "用户请求中止扫描。" },
-    { "Scan paused.", "スキャンが一時停止されました。", "扫描已暂停。" },
-    { "Scan resumed.", "スキャンが再開されました。", "扫描已恢复。" },
+    { "Scan paused.", "スキャンが一時停止されました。", "已暂停扫描。" },
+    { "Scan resumed.", "スキャンが再開されました。", "已恢复扫描。" },
     { "Bad Sector detected at LBA %I64u (Offset %I64u) - Error: %u", "LBA %I64u (オフセット %I64u) で不良セクターを検出 - エラー: %u", "在 LBA %I64u (偏移量 %I64u) 检测到损坏扇区 - 错误: %u" },
     { "Warning: Very Slow Sector (>500ms) at LBA %I64u - %0.1f ms", "警告: LBA %I64u で極遅セクター (>500ms) - %0.1f ms", "警告: LBA %I64u 处有极慢扇区 (>500ms) - %0.1f 毫秒" },
     { "Info: Slow Sector (>150ms) at LBA %I64u - %0.1f ms", "情報: LBA %I64u で遅延セクター (>150ms) - %0.1f ms", "信息: LBA %I64u 处有缓慢扇区 (>150ms) - %0.1f 毫秒" },
-    { "Scan completed successfully.", "スキャンが正常に完了しました。", "扫描已成功完成。" },
+    { "Scan completed successfully.", "スキャンが正常に完了しました。", "スキャンが正常に完了しました。" },
     { "Initializing scan thread...", "スキャンスレッドを初期化しています...", "正在初始化扫描线程..." },
     { "Aborting...", "中止中...", "正在中止..." },
     { "Seek Error at block %I64u (Offset %I64u). Error: %u", "ブロック %I64u (オフセット %I64u) でシークエラー。エラー: %u", "数据块 %I64u (偏移量 %I64u) 处寻道错误。错误: %u" }
@@ -122,6 +123,29 @@ std::wstring GetBlockSizeStr(int index) {
         default:
             return L"";
     }
+}
+
+DWORD GetSkipFactorFromIndex(int index) {
+    if (index <= 0) return 1;
+    if (index < 10) return (DWORD)(index + 1);  // 2x..10x
+    DWORD factor = (DWORD)((index - 8) * 10);   // 20x..100x  (index=10->20, index=18->100)
+    if (factor > 100) factor = 100;
+    return factor;
+}
+
+std::wstring GetSkipSpeedStr(int index) {
+    DWORD factor = GetSkipFactorFromIndex(index);
+    if (factor == 1) {
+        return g_CurrentLanguage == LANG_JA ? L"1x (通常)" :
+               (g_CurrentLanguage == LANG_ZH ? L"1x (正常)" : L"1x (Disabled)");
+    }
+    wchar_t buf[64];
+    if (g_CurrentLanguage == LANG_JA || g_CurrentLanguage == LANG_ZH) {
+        swprintf_s(buf, L"%u倍速", factor);
+    } else {
+        swprintf_s(buf, L"%ux Speed", factor);
+    }
+    return buf;
 }
 
 
@@ -315,8 +339,11 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
     }
     
     DWORD blockSize = 0;
+    DWORD skipFactor = 1;
     EnterCriticalSection(&g_ScanStatsCS);
     blockSize = g_ScanStats.blockSizeBytes;
+    skipFactor = g_ScanStats.skipFactor;
+    if (skipFactor < 1) skipFactor = 1;
     g_ScanStats.totalBytes = diskSize;
     g_ScanStats.totalBlocks = diskSize / blockSize;
     ULONGLONG totalBlocks = g_ScanStats.totalBlocks;
@@ -326,7 +353,10 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
     AddLogEntry(GetStr(IDS_LOG_SCAN_STARTED).c_str(), 
         (double)diskSize / (1024.0 * 1024.0 * 1024.0), blockSize / 1024, totalBlocks);
 
-    // Allocate sector-aligned buffer for direct IO reading
+    // Allocate a single-block read buffer for direct IO
+    // Skip sector technique: we read exactly 1 block per step, then advance
+    // the file pointer by skipFactor blocks. This means totalBlocks/skipFactor
+    // actual IO operations — genuinely fewer reads = genuinely faster completion.
     void* readBuffer = VirtualAlloc(NULL, blockSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!readBuffer) {
         AddLogEntry(GetStr(IDS_LOG_ERR_ALLOC).c_str());
@@ -344,7 +374,10 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
     ULONGLONG lastBytesScanned = 0;
     ULONGLONG lastSpeedCheckTime = GetTickCount64();
 
-    for (ULONGLONG blockIndex = 0; blockIndex < totalBlocks; ++blockIndex) {
+    // Core skip loop: step = skipFactor blocks per iteration.
+    // bytesScanned is updated by skipFactor*blockSize per read to correctly
+    // account for the covered disk area, giving accurate progress and speed.
+    for (ULONGLONG blockIndex = 0; blockIndex < totalBlocks; blockIndex += skipFactor) {
         // Handle pause & stop flags
         while (true) {
             EnterCriticalSection(&g_ScanStatsCS);
@@ -363,33 +396,29 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
             break;
         }
 
+        // Seek to the sampled block offset
         ULONGLONG offset = blockIndex * blockSize;
         LARGE_INTEGER liOffset;
         liOffset.QuadPart = (LONGLONG)offset;
-        
-        // Seek to correct offset
         if (!SetFilePointerEx(hDevice, liOffset, NULL, FILE_BEGIN)) {
             DWORD err = GetLastError();
             AddLogEntry(GetStr(IDS_LOG_SEEK_ERROR).c_str(), blockIndex, offset, err);
         }
         
-        // Map block index to grid cell index
+        // Map block index to grid cell
         int cellIndex = (int)((blockIndex * GRID_SIZE) / totalBlocks);
         if (cellIndex >= GRID_SIZE) cellIndex = GRID_SIZE - 1;
 
         // Show active scanning cursor
-        BlockStatus oldCellStatus = STATUS_UNSCANNED;
         EnterCriticalSection(&g_ScanStatsCS);
-        oldCellStatus = g_Grid[cellIndex];
-        if (oldCellStatus == STATUS_UNSCANNED) {
+        if (g_Grid[cellIndex] == STATUS_UNSCANNED) {
             g_Grid[cellIndex] = STATUS_SCANNING;
         }
         LeaveCriticalSection(&g_ScanStatsCS);
         
-        // Perform read operations with high-precision latency profiling
+        // Read exactly one block and measure latency
         LARGE_INTEGER qpcStart, qpcEnd;
         DWORD bytesRead = 0;
-        
         QueryPerformanceCounter(&qpcStart);
         BOOL readSuccess = ReadFile(hDevice, readBuffer, blockSize, &bytesRead, NULL);
         QueryPerformanceCounter(&qpcEnd);
@@ -414,7 +443,6 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
         // Update stats and cell grid state
         EnterCriticalSection(&g_ScanStatsCS);
         
-        // Keep worst status for this grid cell
         if (resultStatus == STATUS_BAD) {
             if (g_Grid[cellIndex] != STATUS_BAD) {
                 g_Grid[cellIndex] = STATUS_BAD;
@@ -440,11 +468,20 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
             g_GridLatency[cellIndex] = readMs;
         }
         
-        g_ScanStats.bytesScanned += bytesRead;
-        g_ScanStats.blocksScanned = blockIndex + 1;
-        g_ScanStats.currentLBA = (blockIndex + 1) * (blockSize / 512);
+        // Coverage accounting: each sampled block represents skipFactor blocks on disk.
+        // This correctly scales both the progress % and displayed MB/s speed.
+        ULONGLONG blocksCoveredThisStep = skipFactor;
+        if (blockIndex + blocksCoveredThisStep > totalBlocks) {
+            blocksCoveredThisStep = totalBlocks - blockIndex;
+        }
+        ULONGLONG bytesCoveredThisStep = blocksCoveredThisStep * blockSize;
+
+        g_ScanStats.bytesScanned += bytesCoveredThisStep;
+        if (g_ScanStats.bytesScanned > diskSize) g_ScanStats.bytesScanned = diskSize;
+        g_ScanStats.blocksScanned = blockIndex + blocksCoveredThisStep;
+        g_ScanStats.currentLBA = g_ScanStats.blocksScanned * (blockSize / 512);
         
-        // Periodic speed sample and remaining time calculations
+        // Periodic speed sample
         ULONGLONG now = GetTickCount64();
         g_ScanStats.elapsedMs = now - g_ScanStats.startTime;
         
@@ -459,7 +496,6 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
             lastBytesScanned = g_ScanStats.bytesScanned;
             lastSpeedCheckTime = now;
             
-            // Limit speed history buffer to graph resolution
             g_SpeedHistory.push_back(instantSpeed);
             if (g_SpeedHistory.size() > 60) {
                 g_SpeedHistory.erase(g_SpeedHistory.begin());
@@ -486,7 +522,7 @@ scan_cleanup:
     return 0;
 }
 
-void StartScan(int driveIndex, DWORD blockSizeBytes) {
+void StartScan(int driveIndex, DWORD blockSizeBytes, DWORD skipFactor) {
     EnterCriticalSection(&g_ScanStatsCS);
     if (g_ScanStats.isRunning) {
         LeaveCriticalSection(&g_ScanStatsCS);
@@ -507,6 +543,7 @@ void StartScan(int driveIndex, DWORD blockSizeBytes) {
     g_ScanStats.elapsedMs = 0;
     g_ScanStats.currentLBA = 0;
     g_ScanStats.blockSizeBytes = blockSizeBytes;
+    g_ScanStats.skipFactor = skipFactor > 0 ? skipFactor : 1;
     g_ScanStats.isRunning = true;
     g_ScanStats.isPaused = false;
     g_ScanStats.requestStop = false;

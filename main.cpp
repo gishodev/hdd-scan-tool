@@ -26,11 +26,13 @@ using namespace Gdiplus;
 #define IDC_BTN_STOP    1005
 #define IDC_LOG_EDIT    1006
 #define IDC_COMBO_LANG  1007
+#define IDC_COMBO_SKIP  1008
 
 // Globals for Controls
 HWND g_hwndMain = NULL;
 HWND g_hwndDriveCombo = NULL;
 HWND g_hwndBlockCombo = NULL;
+HWND g_hwndSkipCombo = NULL;
 HWND g_hwndBtnStart = NULL;
 HWND g_hwndBtnPause = NULL;
 HWND g_hwndBtnStop = NULL;
@@ -142,7 +144,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
             g_hwndDriveCombo = CreateWindowW(
                 L"COMBOBOX", NULL,
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-                30, 45, 350, 200,
+                30, 45, 260, 200,
                 hWnd, (HMENU)IDC_COMBO_DRIVE, GetModuleHandle(NULL), NULL
             );
             
@@ -150,8 +152,16 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
             g_hwndBlockCombo = CreateWindowW(
                 L"COMBOBOX", NULL,
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
-                400, 45, 150, 200,
+                300, 45, 130, 200,
                 hWnd, (HMENU)IDC_COMBO_BLOCK, GetModuleHandle(NULL), NULL
+            );
+
+            // 3. Skip Sector / Speed Dropdown
+            g_hwndSkipCombo = CreateWindowW(
+                L"COMBOBOX", NULL,
+                WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+                440, 45, 120, 200,
+                hWnd, (HMENU)IDC_COMBO_SKIP, GetModuleHandle(NULL), NULL
             );
 
             // Set Control Fonts
@@ -159,6 +169,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
             SendMessage(g_hwndDriveCombo, WM_SETFONT, (WPARAM)hControlFont, TRUE);
             SendMessage(g_hwndBlockCombo, WM_SETFONT, (WPARAM)hControlFont, TRUE);
+            SendMessage(g_hwndSkipCombo, WM_SETFONT, (WPARAM)hControlFont, TRUE);
 
             // 3. Control Buttons (Owner Drawn)
             g_hwndBtnStart = CreateWindowW(
@@ -240,6 +251,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
                     EnableWindow(g_hwndBtnStop, stats.isRunning);
                     EnableWindow(g_hwndDriveCombo, !stats.isRunning);
                     EnableWindow(g_hwndBlockCombo, !stats.isRunning);
+                    EnableWindow(g_hwndSkipCombo, !stats.isRunning);
 
                     // Toggle Pause/Resume button labels
                     wchar_t currentLabel[32];
@@ -335,6 +347,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
 
                 int driveSel = (int)SendMessageW(g_hwndDriveCombo, CB_GETCURSEL, 0, 0);
                 int blockSel = (int)SendMessageW(g_hwndBlockCombo, CB_GETCURSEL, 0, 0);
+                int skipSel  = (int)SendMessageW(g_hwndSkipCombo, CB_GETCURSEL, 0, 0);
 
                 if (driveSel != CB_ERR && blockSel != CB_ERR) {
                     int driveIndex = g_Drives[driveSel].index;
@@ -349,7 +362,8 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
                         case 4: blockSizeBytes = 1048576; break;
                     }
 
-                    StartScan(driveIndex, blockSizeBytes);
+                    DWORD skipFactor = GetSkipFactorFromIndex(skipSel == CB_ERR ? 0 : skipSel);
+                    StartScan(driveIndex, blockSizeBytes, skipFactor);
                 }
             }
             else if (wmId == IDC_BTN_PAUSE && wmEvent == BN_CLICKED) {
@@ -547,7 +561,8 @@ void DrawUIComponents(Graphics& graphics, int w, int h) {
     Font labelFont(L"Segoe UI", 9, FontStyleBold);
     SolidBrush textBrush(Color(156, 163, 175));
     graphics.DrawString(GetStr(IDS_TARGET_DRIVE).c_str(), -1, &labelFont, PointF(30.0f, 24.0f), &textBrush);
-    graphics.DrawString(GetStr(IDS_BLOCK_SIZE).c_str(), -1, &labelFont, PointF(400.0f, 24.0f), &textBrush);
+    graphics.DrawString(GetStr(IDS_BLOCK_SIZE).c_str(), -1, &labelFont, PointF(300.0f, 24.0f), &textBrush);
+    graphics.DrawString(GetStr(IDS_SKIP_SECTOR).c_str(), -1, &labelFont, PointF(440.0f, 24.0f), &textBrush);
 
     // Fetch scanner state
     ScanStats stats;
@@ -865,7 +880,15 @@ void UpdateUILanguage() {
     }
     SendMessageW(g_hwndBlockCombo, CB_SETCURSEL, curBlockSel == CB_ERR ? 2 : curBlockSel, 0);
 
-    // 3. Update Drive Combo entries
+    // 3. Update Skip Speed Combo entries
+    int curSkipSel = (int)SendMessageW(g_hwndSkipCombo, CB_GETCURSEL, 0, 0);
+    SendMessageW(g_hwndSkipCombo, CB_RESETCONTENT, 0, 0);
+    for (int i = 0; i < 19; ++i) {
+        SendMessageW(g_hwndSkipCombo, CB_ADDSTRING, 0, (LPARAM)GetSkipSpeedStr(i).c_str());
+    }
+    SendMessageW(g_hwndSkipCombo, CB_SETCURSEL, curSkipSel == CB_ERR ? 0 : curSkipSel, 0);
+
+    // 4. Update Drive Combo entries
     int curDriveSel = (int)SendMessageW(g_hwndDriveCombo, CB_GETCURSEL, 0, 0);
     SendMessageW(g_hwndDriveCombo, CB_RESETCONTENT, 0, 0);
     if (g_Drives.empty()) {
