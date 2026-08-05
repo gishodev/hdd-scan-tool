@@ -371,12 +371,10 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
     LARGE_INTEGER qpcFreq;
     QueryPerformanceFrequency(&qpcFreq);
     
-    ULONGLONG lastBytesScanned = 0;
+    ULONGLONG lastPhysBytesScanned = 0;
     ULONGLONG lastSpeedCheckTime = GetTickCount64();
 
     // Core skip loop: step = skipFactor blocks per iteration.
-    // bytesScanned is updated by skipFactor*blockSize per read to correctly
-    // account for the covered disk area, giving accurate progress and speed.
     for (ULONGLONG blockIndex = 0; blockIndex < totalBlocks; blockIndex += skipFactor) {
         // Handle pause & stop flags
         while (true) {
@@ -443,6 +441,10 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
         // Update stats and cell grid state
         EnterCriticalSection(&g_ScanStatsCS);
         
+        if (readSuccess) {
+            g_ScanStats.physicalBytesScanned += bytesRead;
+        }
+
         if (resultStatus == STATUS_BAD) {
             if (g_Grid[cellIndex] != STATUS_BAD) {
                 g_Grid[cellIndex] = STATUS_BAD;
@@ -469,7 +471,6 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
         }
         
         // Coverage accounting: each sampled block represents skipFactor blocks on disk.
-        // This correctly scales both the progress % and displayed MB/s speed.
         ULONGLONG blocksCoveredThisStep = skipFactor;
         if (blockIndex + blocksCoveredThisStep > totalBlocks) {
             blocksCoveredThisStep = totalBlocks - blockIndex;
@@ -481,19 +482,19 @@ DWORD WINAPI ScanThreadProc(LPVOID lpParam) {
         g_ScanStats.blocksScanned = blockIndex + blocksCoveredThisStep;
         g_ScanStats.currentLBA = g_ScanStats.blocksScanned * (blockSize / 512);
         
-        // Periodic speed sample
+        // Periodic speed sample based on real physical bytes read
         ULONGLONG now = GetTickCount64();
         g_ScanStats.elapsedMs = now - g_ScanStats.startTime;
         
         ULONGLONG timeDiff = now - lastSpeedCheckTime;
         if (timeDiff >= 1000) {
-            ULONGLONG bytesDiff = g_ScanStats.bytesScanned - lastBytesScanned;
-            double instantSpeed = (double)bytesDiff / (1024.0 * 1024.0) / ((double)timeDiff / 1000.0);
+            ULONGLONG physBytesDiff = g_ScanStats.physicalBytesScanned - lastPhysBytesScanned;
+            double instantSpeed = (double)physBytesDiff / (1024.0 * 1024.0) / ((double)timeDiff / 1000.0);
             
             g_ScanStats.currentSpeedMBs = instantSpeed;
-            g_ScanStats.averageSpeedMBs = (double)g_ScanStats.bytesScanned / (1024.0 * 1024.0) / ((double)g_ScanStats.elapsedMs / 1000.0);
+            g_ScanStats.averageSpeedMBs = (double)g_ScanStats.physicalBytesScanned / (1024.0 * 1024.0) / ((double)g_ScanStats.elapsedMs / 1000.0);
             
-            lastBytesScanned = g_ScanStats.bytesScanned;
+            lastPhysBytesScanned = g_ScanStats.physicalBytesScanned;
             lastSpeedCheckTime = now;
             
             g_SpeedHistory.push_back(instantSpeed);
@@ -532,6 +533,7 @@ void StartScan(int driveIndex, DWORD blockSizeBytes, DWORD skipFactor) {
     // Reset scanner states
     g_ScanStats.totalBytes = 0;
     g_ScanStats.bytesScanned = 0;
+    g_ScanStats.physicalBytesScanned = 0;
     g_ScanStats.totalBlocks = 0;
     g_ScanStats.blocksScanned = 0;
     g_ScanStats.badSectors = 0;

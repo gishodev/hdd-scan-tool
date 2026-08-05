@@ -640,9 +640,10 @@ void DrawUIComponents(Graphics& graphics, int w, int h) {
     FormatTime(stats.elapsedMs / 1000, elapsedVal, 64);
 
     wchar_t remainingVal[64] = L"--:--:--";
-    if (stats.isRunning && !stats.isPaused && stats.averageSpeedMBs > 0.0) {
+    double effSpeedMBs = stats.averageSpeedMBs * (double)(stats.skipFactor > 0 ? stats.skipFactor : 1);
+    if (stats.isRunning && !stats.isPaused && effSpeedMBs > 0.0) {
         ULONGLONG bytesRemaining = stats.totalBytes - stats.bytesScanned;
-        double speedBytes = stats.averageSpeedMBs * 1024.0 * 1024.0;
+        double speedBytes = effSpeedMBs * 1024.0 * 1024.0;
         double remSecs = (double)bytesRemaining / speedBytes;
         FormatTime((ULONGLONG)remSecs, remainingVal, 64);
     }

@@ -35,6 +35,7 @@ struct DriveInfo {
 struct ScanStats {
     ULONGLONG totalBytes;
     ULONGLONG bytesScanned;
+    ULONGLONG physicalBytesScanned;
     ULONGLONG totalBlocks;
     ULONGLONG blocksScanned;
     ULONGLONG badSectors;
