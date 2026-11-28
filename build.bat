@@ -101,7 +101,7 @@ if %ERRORLEVEL% NEQ 0 (
 
 echo.
 echo Compiling and Linking Source Files...
-cl.exe /utf-8 /EHsc /MT /O2 /DUNICODE /D_UNICODE main.cpp scanner.cpp resource.res /FeHddScanner.exe /link /SUBSYSTEM:WINDOWS
+cl.exe /utf-8 /EHsc /MT /O2 /DUNICODE /D_UNICODE main.cpp scanner.cpp resource.res /FeHddScanner.exe /link /SUBSYSTEM:WINDOWS,5.01
 if %ERRORLEVEL% NEQ 0 (
     echo ERROR: Compilation or linking failed.
     exit /b %ERRORLEVEL%
@@ -124,7 +124,7 @@ if %ERRORLEVEL% NEQ 0 (
 
 echo.
 echo Compiling and Linking Source Files (GCC/g++)...
-g++ -O2 -std=c++17 -mwindows -static -DUNICODE -D_UNICODE main.cpp scanner.cpp resource.res -o HddScanner.exe -luser32 -lgdi32 -lcomctl32 -lgdiplus
+g++ -O2 -std=c++17 -mwindows -static -DUNICODE -D_UNICODE main.cpp scanner.cpp resource.res -o HddScanner.exe -luser32 -lgdi32 -lcomctl32 -lgdiplus -Wl,--subsystem,windows:5.01
 if %ERRORLEVEL% NEQ 0 (
     echo ERROR: Compilation or linking failed.
     exit /b %ERRORLEVEL%
