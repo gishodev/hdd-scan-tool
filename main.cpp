@@ -164,9 +164,9 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
                 hWnd, (HMENU)IDC_COMBO_SKIP, GetModuleHandle(NULL), NULL
             );
 
-            // Set Control Fonts
-            HFONT hControlFont = CreateFontW(15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, 
-                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+            // Set Control Fonts (use helper so XP gets Tahoma, Vista+ gets Segoe UI,
+            // and DEFAULT_CHARSET ensures CJK characters render correctly on JP/CN systems)
+            HFONT hControlFont = CreateUISansSerifFont(15);
             SendMessage(g_hwndDriveCombo, WM_SETFONT, (WPARAM)hControlFont, TRUE);
             SendMessage(g_hwndBlockCombo, WM_SETFONT, (WPARAM)hControlFont, TRUE);
             SendMessage(g_hwndSkipCombo, WM_SETFONT, (WPARAM)hControlFont, TRUE);
@@ -201,8 +201,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
                 hWnd, (HMENU)IDC_LOG_EDIT, GetModuleHandle(NULL), NULL
             );
 
-            HFONT hLogFont = CreateFontW(14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET,
-                OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Consolas");
+            HFONT hLogFont = CreateUIMonospaceFont(14);
             SendMessage(g_hwndLogEdit, WM_SETFONT, (WPARAM)hLogFont, TRUE);
 
             // 5. Language Dropdown in bottom-right card header
@@ -455,7 +454,7 @@ LRESULT CALLBACK WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam) 
                 wchar_t text[128];
                 GetWindowTextW(pDIS->hwndItem, text, 128);
 
-                Font font(L"Segoe UI", 9, FontStyleBold);
+                Font font(GetUISansSerifName(), 9, FontStyleBold);
                 StringFormat format;
                 format.SetAlignment(StringAlignmentCenter);
                 format.SetLineAlignment(StringAlignmentCenter);
@@ -532,7 +531,7 @@ void DrawCard(Graphics& graphics, float x, float y, float w, float h, const wcha
     graphics.DrawPath(&borderPen, &path);
 
     if (title && wcslen(title) > 0) {
-        Font titleFont(L"Segoe UI", 9, FontStyleBold);
+        Font titleFont(GetUISansSerifName(), 9, FontStyleBold);
         SolidBrush titleBrush(Color(243, 244, 246));
         graphics.DrawString(title, -1, &titleFont, PointF(x + 15.0f, y + 10.0f), &titleBrush);
 
@@ -558,7 +557,7 @@ void DrawUIComponents(Graphics& graphics, int w, int h) {
     // 1. Top configuration card
     DrawCard(graphics, 15.0f, 15.0f, 930.0f, 70.0f, L"");
     
-    Font labelFont(L"Segoe UI", 9, FontStyleBold);
+    Font labelFont(GetUISansSerifName(), 9, FontStyleBold);
     SolidBrush textBrush(Color(156, 163, 175));
     graphics.DrawString(GetStr(IDS_TARGET_DRIVE).c_str(), -1, &labelFont, PointF(30.0f, 24.0f), &textBrush);
     graphics.DrawString(GetStr(IDS_BLOCK_SIZE).c_str(), -1, &labelFont, PointF(300.0f, 24.0f), &textBrush);
@@ -571,7 +570,7 @@ void DrawUIComponents(Graphics& graphics, int w, int h) {
     // 2. Stats card
     DrawCard(graphics, 15.0f, 100.0f, 280.0f, 360.0f, GetStr(IDS_DIAGNOSTICS_TITLE).c_str());
 
-    Font statsFont(L"Segoe UI", 9);
+    Font statsFont(GetUISansSerifName(), 9);
     float statsXStart = 30.0f;
     float statsXEnd = 280.0f;
 
@@ -749,12 +748,12 @@ void DrawUIComponents(Graphics& graphics, int w, int h) {
                 lblGrid.c_str(), g_HoveredCell, startLBA, endLBA, lblStatus.c_str(), statusStr.c_str());
         }
 
-        Font detailsFont(L"Segoe UI", 9, FontStyleBold);
+        Font detailsFont(GetUISansSerifName(), 9, FontStyleBold);
         SolidBrush detailsBrush(statusColor);
         graphics.DrawString(infoText, -1, &detailsFont, PointF(325.0f, 436.0f), &detailsBrush);
     } else {
         // Default text when no cell hovered
-        Font detailsFont(L"Segoe UI", 9, FontStyleItalic);
+        Font detailsFont(GetUISansSerifName(), 9, FontStyleItalic);
         SolidBrush detailsBrush(Color(100, 100, 110));
         graphics.DrawString(GetStr(IDS_GRID_HOVER_PROMPT).c_str(), -1, &detailsFont, PointF(325.0f, 436.0f), &detailsBrush);
     }
@@ -823,19 +822,19 @@ void DrawUIComponents(Graphics& graphics, int w, int h) {
         // Speed Label in corner
         wchar_t curSpdText[64];
         swprintf_s(curSpdText, L"%.1f MB/s", stats.currentSpeedMBs);
-        Font speedFont(L"Segoe UI", 12, FontStyleBold);
+        Font speedFont(GetUISansSerifName(), 12, FontStyleBold);
         SolidBrush speedBrush(Color(220, 139, 92, 246));
         graphics.DrawString(curSpdText, -1, &speedFont, PointF(graphX + 10.0f, graphY + 10.0f), &speedBrush);
 
         // Max Speed boundary label
         wchar_t maxSpdText[64];
         swprintf_s(maxSpdText, L"Max: %.0f MB/s", maxSpeed);
-        Font maxFont(L"Segoe UI", 8);
+        Font maxFont(GetUISansSerifName(), 8);
         SolidBrush maxBrush(Color(120, 156, 163, 175));
         graphics.DrawString(maxSpdText, -1, &maxFont, PointF(graphX + graphW - 80.0f, graphY - 12.0f), &maxBrush);
     } else {
         // Prompt for scan start
-        Font promptFont(L"Segoe UI", 9, FontStyleItalic);
+        Font promptFont(GetUISansSerifName(), 9, FontStyleItalic);
         SolidBrush promptBrush(Color(100, 100, 110));
         StringFormat centerAlign;
         centerAlign.SetAlignment(StringAlignmentCenter);

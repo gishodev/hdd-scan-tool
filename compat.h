@@ -17,6 +17,100 @@
 #include <cstdarg>
 
 // ============================================================================
+// GDI+ Font Helper for Windows XP Compatibility
+// ----------------------------------------------------------------------------
+// "Segoe UI" and "Consolas" do not ship with Windows XP.
+// GDI+ FontFamily construction silently fails when the face is missing,
+// and Font objects in an error state cause DrawString to draw nothing at all.
+// This helper probes for the preferred font at runtime and falls back to
+// "Tahoma" (always present on XP) so text is always visible.
+// ----------------------------------------------------------------------------
+// Usage:  Font myFont(GetUISansSerifName(), 9, FontStyleBold);
+//         HFONT hf = CreateUISansSerifFont(14, FW_NORMAL);
+// ============================================================================
+
+#ifndef COMPAT_FONT_HELPERS_DEFINED
+#define COMPAT_FONT_HELPERS_DEFINED
+
+// GdiplusFontFamily is the raw C GDI+ type; include gdiplus.h before compat.h
+// if you need GDI+ objects. The helpers below are thin wrappers over raw APIs
+// so this header stays self-contained with just <windows.h>.
+
+// Named static callback — must be __stdcall to match FONTENUMPROCW.
+struct _FontProbeCtx { bool found; };
+static int CALLBACK _FontEnumProc(const LOGFONTW*, const TEXTMETRICW*, DWORD, LPARAM lp) {
+    reinterpret_cast<_FontProbeCtx*>(lp)->found = true;
+    return 0; // stop at first hit
+}
+
+static inline bool FontFamilyExists(const wchar_t* name) {
+    _FontProbeCtx ctx = { false };
+    HDC hdc = GetDC(NULL);
+    LOGFONTW lf = {};
+    lf.lfCharSet = DEFAULT_CHARSET;
+    wcsncpy(lf.lfFaceName, name, LF_FACESIZE - 1);
+    EnumFontFamiliesExW(hdc, &lf, _FontEnumProc, (LPARAM)&ctx, 0);
+    ReleaseDC(NULL, hdc);
+    return ctx.found;
+}
+
+// Returns the best available UI sans-serif font name for GDI+.
+// Priority: Segoe UI (Vista+) → Tahoma (XP) → MS Shell Dlg 2 (always)
+static inline const wchar_t* GetUISansSerifName() {
+    static const wchar_t* s_name = NULL;
+    if (!s_name) {
+        if (FontFamilyExists(L"Segoe UI"))    s_name = L"Segoe UI";
+        else if (FontFamilyExists(L"Tahoma")) s_name = L"Tahoma";
+        else                                   s_name = L"MS Shell Dlg 2";
+    }
+    return s_name;
+}
+
+// Returns the best available monospace font name for GDI+/Win32.
+// Priority: Consolas (Vista+) → Lucida Console (XP) → Courier New
+static inline const wchar_t* GetUIMonospaceName() {
+    static const wchar_t* s_name = NULL;
+    if (!s_name) {
+        if (FontFamilyExists(L"Consolas"))          s_name = L"Consolas";
+        else if (FontFamilyExists(L"Lucida Console")) s_name = L"Lucida Console";
+        else                                           s_name = L"Courier New";
+    }
+    return s_name;
+}
+
+// Create a Win32 HFONT using the best sans-serif face.
+// Always uses DEFAULT_CHARSET so multi-byte (CJK, etc.) glyphs render.
+static inline HFONT CreateUISansSerifFont(int height, int weight = FW_NORMAL, bool italic = false) {
+    return CreateFontW(
+        height, 0, 0, 0,
+        weight,
+        italic ? TRUE : FALSE,
+        FALSE, FALSE,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        DEFAULT_QUALITY,
+        DEFAULT_PITCH | FF_DONTCARE,
+        GetUISansSerifName()
+    );
+}
+
+// Create a Win32 HFONT using the best monospace face.
+static inline HFONT CreateUIMonospaceFont(int height, int weight = FW_NORMAL) {
+    return CreateFontW(
+        height, 0, 0, 0,
+        weight,
+        FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET,
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        DEFAULT_QUALITY,
+        FIXED_PITCH | FF_DONTCARE,
+        GetUIMonospaceName()
+    );
+}
+
+#endif // COMPAT_FONT_HELPERS_DEFINED
+
+// ============================================================================
 // Windows XP Compatibility Layer
 // ----------------------------------------------------------------------------
 // Windows XP 32-bit (SP2/SP3) lacks several newer APIs and CRT functions:
